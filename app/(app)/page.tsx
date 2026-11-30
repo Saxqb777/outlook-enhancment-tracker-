@@ -2,9 +2,11 @@ import Link from "next/link";
 import { Greeting, Today } from "@/components/forms";
 import { Avatar, Icon } from "@/components/Icon";
 import { cap, firstName, Glyph, Pill, plural, SegBar } from "@/components/ui";
+import { DeskPeople, Fold } from "@/components/Desk";
 import { Clip, DueControl, ReviewButtons, StatusControl } from "@/components/work";
 import { getViewer, type User } from "@/lib/auth";
 import { one } from "@/lib/db";
+import { deskData, markDeskSeen } from "@/lib/desk";
 import { caseRef, closedStatus } from "@/lib/status";
 import { diffDays, fmtDay, fmtShort, fmtWhen, todayISO } from "@/lib/time";
 import { leadName, listCases, listPoints, recentActivity, recentRemarks, type ActivityRow, type BoardPoint } from "@/lib/work";
@@ -201,30 +203,18 @@ async function LeadHome({ me, viewOnly }: { me: User; viewOnly: boolean }) {
     );
   }
 
+  const desk = await deskData(me, points, today);
+  // Remember this visit for "since you last looked" (not when the Admin is only looking in).
+  if (!viewOnly) await markDeskSeen(me.id);
+  const lateCount = late.length;
   return (
-    <div className="page-in">
+    <div className="page-in desk">
       <header className="ph">
         <div>
           <Today />
           <h1 className="h1">
             <Greeting name={me.name} />
           </h1>
-          <p className="lede">
-            {review.length ? (
-              <>
-                <b>{plural(review.length, "point")}</b> {review.length === 1 ? "is" : "are"} ready for your review
-              </>
-            ) : (
-              "Nothing is waiting for your review"
-            )}
-            {late.length ? (
-              <>
-                , and <b>{late.length} {late.length === 1 ? "is" : "are"} past due</b>.
-              </>
-            ) : (
-              "."
-            )}
-          </p>
         </div>
         <div className="ph-act m-hide">
           <Link className="btn" href="/board">
@@ -240,84 +230,166 @@ async function LeadHome({ me, viewOnly }: { me: User; viewOnly: boolean }) {
         </div>
       </header>
 
+      <section className="panel desk-brief" aria-label="Today in short" data-tour="desk-brief">
+        <h2>Today in short</h2>
+        <ul>
+          {desk.brief.map((b) => (
+            <li key={b}>{b}</li>
+          ))}
+        </ul>
+        {desk.since && (desk.since.done || desk.since.updates || desk.since.newCases || desk.since.approvedByOthers) ? (
+          <div className="desk-since">
+            <b>Since you last looked ({fmtWhen(desk.since.from, today)}):</b>{" "}
+            {[
+              desk.since.done ? `${plural(desk.since.done, "point")} marked done` : "",
+              desk.since.updates ? `${plural(desk.since.updates, "update")} posted` : "",
+              desk.since.newCases ? `${plural(desk.since.newCases, "new case")}` : "",
+              desk.since.approvedByOthers ? `${desk.since.approvedByOthers} approved by another Lead` : "",
+              desk.since.wentLate ? `${desk.since.wentLate} went past due` : "",
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+            {desk.since.lines.length > 0 && (
+              <details>
+                <summary>See what changed</summary>
+                <ul>
+                  {desk.since.lines.map((e) => (
+                    <li key={e.id}>
+                      <b>{firstName(e.who ?? "Someone")}</b> {e.what} <Link href={`/cases/${e.case_id}#pt-${e.point_id}`}>{e.text}</Link> <span className="cid">{caseRef(e.case_id)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </div>
+        ) : null}
+      </section>
+
       <section className="stats" aria-label="Key numbers">
+        <a className={`stat${desk.queue.length ? " attn" : ""}`} href="#desk-me">
+          <span className="lab">1 · Needs you</span>
+          <span className="val">{desk.queue.length + desk.signs.length + desk.awards.length}</span>
+          <span className="ctx">{desk.queue.length} to approve{desk.signs.length ? ` · ${desk.signs.length} to sign` : ""}{desk.awards.length ? ` · ${desk.awards.length} award${desk.awards.length === 1 ? "" : "s"}` : ""}</span>
+        </a>
+        <a className={`stat${desk.rows.some((r) => r.light === "red") ? " bad" : ""}`} href="#desk-people">
+          <span className="lab">2 · Need help</span>
+          <span className="val">{desk.rows.filter((r) => r.light === "red").length}</span>
+          <span className="ctx">{desk.rows.filter((r) => r.light === "amber").length} to keep an eye on · {desk.rows.filter((r) => r.light === "green").length} on track</span>
+        </a>
+        <a className={`stat${lateCount ? " bad" : ""}`} href="#desk-fire">
+          <span className="lab">3 · On fire</span>
+          <span className="val">{desk.fire.length}</span>
+          <span className="ctx">{lateCount ? `${plural(lateCount, "point")} past due, oldest ${plural(-diffDays(late[0].due!, today), "day")} late` : "nothing is past due"}</span>
+        </a>
         <Link className="stat m-hide" href="/cases">
-          <span className="lab">Open points</span>
+          <span className="lab">Open work</span>
           <span className="val">{open.length}</span>
-          <span className="ctx">across {plural(openCases.length, "open case")}</span>
-        </Link>
-        <Link className={`stat${review.length ? " attn" : ""}`} href="/cases?show=review">
-          <span className="lab" style={{ display: "flex", alignItems: "center", gap: 7 }}>
-            <Glyph s="done" />
-            Ready for review
-          </span>
-          <span className="val">{review.length}</span>
-          <span className="ctx">{review.length ? `from ${plural(reviewers, "person")}`.replace("persons", "people") : "All caught up"}</span>
-        </Link>
-        <Link className={`stat${late.length ? " bad" : ""}`} href="/cases?show=late">
-          <span className="lab" style={{ display: "flex", alignItems: "center", gap: 7 }}>
-            {late.length > 0 && <i className="dot" />}
-            Past due
-          </span>
-          <span className="val">{late.length}</span>
-          <span className="ctx">{late.length ? `oldest is ${plural(-diffDays(late[0].due!, today), "day")} late` : "Everything is on time"}</span>
-        </Link>
-        <Link className="stat m-hide" href="/team">
-          <span className="lab">Team</span>
-          <span className="val">{members}</span>
-          <span className="ctx">{invited ? `${invited} invite${invited === 1 ? "" : "s"} not used yet` : members === 1 ? "member has joined" : "members have joined"}</span>
+          <span className="ctx">points across {plural(openCases.length, "open case")}</span>
         </Link>
       </section>
 
-      <div className="grid2">
-        <section className="panel">
-          <div className="panel-h">
-            <h2>
-              Ready for your review <span className="count">{review.length}</span>
-            </h2>
+      <section className="panel" id="desk-me" aria-label="What needs you" data-tour="desk-me">
+        <div className="panel-h">
+          <h2>
+            1 · What needs you <span className="count">{desk.queue.length + desk.signs.length + desk.awards.length}</span>
+          </h2>
+          <span className="small muted">Only a Lead can do these. Longest waiting first.</span>
+        </div>
+        {(desk.signs.length > 0 || desk.awards.length > 0) && (
+          <div className="desk-links">
+            <Fold first={3} what="things to sign or approve">
+            {desk.signs.map((a) => (
+              <Link key={a.id} className="desk-link" href={`/approvals/${a.id}`}>
+                <Icon name="sign" size={14} />
+                <span>
+                  <b>Sign:</b> {a.title}
+                  {a.who ? ` · from ${firstName(a.who)}` : ""}
+                </span>
+              </Link>
+            ))}
+            {desk.awards.map((r) => (
+              <Link key={r.id} className="desk-link" href={`/vendors/rfq/${r.id}`}>
+                <Icon name="truck" size={14} />
+                <span>
+                  <b>Approve vendor award:</b> {r.title}
+                </span>
+              </Link>
+            ))}
+            </Fold>
           </div>
-          {review.length ? (
-            <Clip count={review.length}>
-              {review.map((p) => (
-                <PointRow key={p.id} p={p} lead actions={<ReviewButtons pointId={p.id} />} extra={p.last_update ? <div className="quote">{p.last_update}</div> : null} />
-              ))}
-            </Clip>
-          ) : (
-            <p className="empty">Nothing to review. Points show up here when someone marks them done.</p>
-          )}
-        </section>
-        <section className="panel">
-          <div className="panel-h">
-            <h2>
-              Coming up <span className="count">{comingUp.length}</span>
-            </h2>
+        )}
+        {desk.queue.length ? (
+          <div className="rows">
+            <Fold first={6} what="points to approve">
+              {desk.queue.map((x) => {
+                const p = points.find((y) => y.id === x.id)!;
+                return (
+                  <PointRow
+                    key={p.id}
+                    p={p}
+                    lead
+                    actions={<ReviewButtons pointId={p.id} />}
+                    extra={
+                      <>
+                        {p.last_update ? <div className="quote">{p.last_update}</div> : null}
+                        <div className="desk-meta">
+                          <span className={x.waitingDays >= 3 ? "desk-late" : "desk-quiet"}>{x.waitingDays === 0 ? "marked done today" : `waiting ${plural(x.waitingDays, "day")}`}</span>
+                          {x.onIt && <span className="desk-onit">{firstName(x.onIt)} is on it</span>}
+                        </div>
+                      </>
+                    }
+                  />
+                );
+              })}
+            </Fold>
           </div>
-          {comingUp.length ? (
-            <Clip count={Math.min(comingUp.length, 8)}>
-              {comingUp.slice(0, 8).map((p) => (
-                <PointRow
-                  key={p.id}
-                  p={p}
-                  lead
-                  actions={
-                    <>
-                      <StatusControl pointId={p.id} status={p.status} role="lead" leadName={firstName(me.name)} />
-                      <DueControl due={p.due} status={p.status} today={today} pointId={p.id} />
-                    </>
-                  }
-                />
-              ))}
-            </Clip>
-          ) : (
-            <p className="empty">Nothing is late or due in the next two days.</p>
-          )}
-          {comingUp.length > 8 && (
-            <Link className="row nolead more-row" href="/board">
-              <span className="row-t">{comingUp.length - 8} more on the board</span>
-            </Link>
-          )}
-        </section>
-      </div>
+        ) : (
+          !desk.signs.length && !desk.awards.length && <p className="empty">Nothing is waiting for you. Finished points, approvals to sign and vendor awards show up here.</p>
+        )}
+      </section>
+
+      <section className="panel" id="desk-people" aria-label="Who needs help" data-tour="desk-people">
+        <div className="panel-h">
+          <h2>
+            2 · Who needs help <span className="count">{desk.rows.filter((r) => r.light === "red" || r.light === "amber").length}</span>
+          </h2>
+          <span className="small muted">Red: late work and silent for 5 days or more, or a lot of late work. Press a person to see what is stuck.</span>
+        </div>
+        <DeskPeople rows={desk.rows} today={today} median={desk.median} />
+      </section>
+
+      <section className="panel" id="desk-fire" aria-label="What is on fire" data-tour="desk-fire">
+        <div className="panel-h">
+          <h2>
+            3 · What is on fire <span className="count">{desk.fire.length}</span>
+          </h2>
+          <span className="small muted">The cases to look at first, and why.</span>
+        </div>
+        {desk.fire.length ? (
+          <div className="rows">
+            {desk.fire.map((c, i) => (
+              <Link key={c.id} className="row nolead desk-fire-row" href={`/cases/${c.id}`}>
+                <span className="desk-rank">{i + 1}</span>
+                <div className="row-main">
+                  <span className="row-t">{c.subject}</span>
+                  <div className="sub">
+                    <span className="cid">{caseRef(c.id)}</span>
+                    <span>{firstName(c.owner)}</span>
+                    {c.reasons.map((r) => (
+                      <span key={r} className={/late/.test(r) ? "desk-late" : /priority/.test(r) ? "desk-hot" : "desk-quiet"}>
+                        {r}
+                      </span>
+                    ))}
+                    {c.onIt && <span className="desk-onit">{firstName(c.onIt)} is on it</span>}
+                  </div>
+                </div>
+              </Link>
+            ))}
+          </div>
+        ) : (
+          <p className="empty">No case is late, stuck or urgent right now.</p>
+        )}
+      </section>
 
       <Activity rows={activity} today={today} />
     </div>

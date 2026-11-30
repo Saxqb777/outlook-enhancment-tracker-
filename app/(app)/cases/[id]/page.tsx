@@ -5,6 +5,7 @@ import { getViewer } from "@/lib/auth";
 import { one } from "@/lib/db";
 import { caseRef } from "@/lib/status";
 import { todayISO } from "@/lib/time";
+import { q } from "@/lib/db";
 import { assignees, getCase, leadName } from "@/lib/work";
 
 export const dynamic = "force-dynamic";
@@ -21,6 +22,8 @@ export default async function CasePage({ params, searchParams }: Props) {
   const { id } = await params;
   const { email, tab } = await searchParams;
   const [c, lead, people] = await Promise.all([getCase(me, id), leadName(), assignees()]);
+  // So another Lead can see "Irfan is on it" on their desk for the next half hour.
+  if (c && me.role === "lead") await q("insert into case_views (case_id, user_id) values ($1, $2) on conflict (case_id, user_id) do update set seen_at = now()", [c.id, me.id]).catch(() => {});
 
   if (!c) {
     return (

@@ -1,5 +1,5 @@
 // The update tour and the "?" help on each page. Bump NEWS_VERSION and edit tourFor() to announce the next update.
-export const NEWS_VERSION = 9;
+export const NEWS_VERSION = 10;
 type R = "lead" | "member" | "admin";
 export type TourStep = { target?: string; title: string; text: string };
 
@@ -39,9 +39,17 @@ const DOCS_TOUR = (manage: boolean): TourStep[] =>
       ]
     : [{ target: '[data-tour="docs"]', title: "New: Export Docs", text: "Every export shipment with all its documents, searchable by document number. Card expenses and the monthly report for Finance are under the same section." }];
 
+const DESK_TOUR: TourStep[] = [
+  { target: '[data-tour="desk-brief"]', title: "New: your Home is now a desk", text: "It answers three questions in order: what needs you, who needs help, and what is on fire. The top tells you today in a few sentences, and what changed since you last looked." },
+  { target: '[data-tour="desk-me"]', title: "1 · What needs you", text: "Finished points to approve, approvals to sign and vendor awards, longest waiting first. Approve or Reopen right on the row. If another Lead has the case open, it says so." },
+  { target: '[data-tour="desk-people"]', title: "2 · Who needs help", text: "One row per person, worst first. Red means late work and no update for 5 days, or a lot of late work. Press a person to see what is stuck, then Ask for an update (they get a notification and your request shows on the point), change a date, or move their cases to someone less busy." },
+  { target: '[data-tour="desk-fire"]', title: "3 · What is on fire", text: "The ten cases to look at first, each with the reason: days late, high priority, no movement, unread messages." },
+];
+
 export function tourFor(role: R, seen = 0, rates: "none" | "view" | "manage" = "none", docs: "none" | "view" | "manage" = "none"): TourStep[] {
-  const d = docs === "none" ? [] : DOCS_TOUR(docs === "manage");
+  const d = [...(docs === "none" ? [] : DOCS_TOUR(docs === "manage")), ...(role === "member" ? [] : DESK_TOUR)];
   // Saw everything up to the last update: only what is new in this one.
+  if (seen >= 9) return role === "member" ? [] : DESK_TOUR;
   if (seen >= 8) return d;
   if (seen >= 7) return [...(rates === "none" ? [] : RATES_NEW(rates === "manage")), PUSH_STEP, ...d];
   return [...tourBefore(role, seen, rates), PUSH_STEP, ...d];

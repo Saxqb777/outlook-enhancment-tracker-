@@ -235,6 +235,16 @@ try {
   await sql("update xd_budget set credit_limit = $1, alert_at = $2, alerted = $3, opening_used = $4 where id = 1", [keep.credit_limit, keep.alert_at, keep.alerted, keep.opening_used]);
   await sql("delete from xd_shipments where customer = 'AccessTest Customer'");
 
+  console.log("\n— Lead desk: asking for an update");
+  await sql("update points set status = 'todo' where id = $1", [pt.id]);
+  await sql("delete from lead_nudges where point_id = $1", [pt.id]);
+  check(refused(await act(memA, "askForUpdate", [[pt.id]])) && refused(await act(memB, "askForUpdate", [[pt.id]])), "member: can't ask for an update the Lead's way");
+  const ask1 = await act(lead, "askForUpdate", [[pt.id]]);
+  check(ask1.val?.ok === true && ask1.val.asked === 1 && (await sql("select 1 from point_events where point_id = $1 and kind = 'remark' and text like 'Please post an update%'", [pt.id])).length === 1, "lead: asking leaves a remark on the point", JSON.stringify(ask1.val));
+  const ask2 = await act(lead, "askForUpdate", [[pt.id]]);
+  check(ask2.val?.ok === false && (await sql("select count(*)::int as n from lead_nudges where point_id = $1", [pt.id]))[0].n === 1, "lead: asking twice on the same day does nothing more", JSON.stringify(ask2.val));
+  check((await get(memA, "/")).text.includes("desk-brief") === false && (await get(lead, "/")).text.includes("desk-brief"), "the desk is the Lead's Home only");
+
   console.log("\n— Notifications");
   const subBody = JSON.stringify({ endpoint: "https://push.example.invalid/accesstest", keys: { p256dh: "BAccessTestKeyAccessTestKeyAccessTestKey", auth: "AccessTestAuthKey" } });
   const push = (who, method, body) => fetch(BASE + "/api/push", { method, headers: { "Content-Type": "application/json", Cookie: who?.cookie ?? "" }, body }).then((r) => r.status);
